@@ -17,6 +17,12 @@ public class UIManager : MonoBehaviour
 
     private float pulseTime = 0f;
     private int activePlayer = 1;
+    private bool _isSubscribed = false; // Event abonelik takibi
+
+    // Yetenek Butonlari
+    private GameObject abilitiesPanel;
+    private Button btnPass, btnTime, btnSabotage;
+    private Text txtPass, txtTime, txtSabotage;
 
     // Oyuncu renkleri (GameManager ile aynı sıra)
     private readonly Color[] playerColors = new Color[] {
@@ -34,6 +40,7 @@ public class UIManager : MonoBehaviour
 
     private void SubscribeToEvents()
     {
+        if (_isSubscribed) return; // Çift abonelik koruması
         if (GameManager.Instance != null)
         {
             GameManager.Instance.OnTurnChanged += OnTurnChanged;
@@ -42,12 +49,18 @@ public class UIManager : MonoBehaviour
             GameManager.Instance.OnStatusMessage += OnStatusMessage;
             GameManager.Instance.OnGameOver += OnGameOver;
             GameManager.Instance.OnTimerUpdated += OnTimerUpdated;
+            _isSubscribed = true;
+            
+            // Abonelik yapıldığında mevcut durumu hemen uygula
+            if (GameManager.Instance.currentPlayer.Value > 0)
+                OnTurnChanged(GameManager.Instance.currentPlayer.Value);
         }
     }
 
     private Font GetDefaultFont()
     {
-        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        Font font = Resources.Load<Font>("Fonts/Arial");
+        if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
         return font;
     }
@@ -62,35 +75,45 @@ public class UIManager : MonoBehaviour
         CanvasScaler scaler = canvasObj.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1080, 1920);
-        scaler.matchWidthOrHeight = 0.5f;
+        scaler.matchWidthOrHeight = 1.0f;
         canvasObj.AddComponent<GraphicRaycaster>();
 
-        // ========== ALT PANEL (Player 1 - Mavi) ==========
-        CreateCompactPanel(0, 
+        // LAYOUT HESABI (referans 1080x1920, ortografik kamera size=9):
+        // P1 taş rezervi ekranda y=267-544 (alttan) aralığında görünür.
+        // Tüm alt HUD y=0-265 arasında olmalı → taş rezerviyle hiç çakışmaz.
+        float safeBottom = 50f;  // Android navigasyon barı için minimum güvenli boşluk
+        float safeTop    = -50f; // Üst notch/status bar için
+
+        // ========== ALT PANEL (Player 1 - Mavi) - y=50-120 ==========
+        CreateCompactPanel(0,
             new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(0, 0), new Vector2(0, 75));
+            new Vector2(0, safeBottom), new Vector2(0, safeBottom + 70));
 
         // ========== SOL PANEL (Player 2 - Yeşil) ==========
         CreateCompactSidePanel(1,
-            new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
-            new Vector2(0, 80), new Vector2(55, -80));
+            new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
+            new Vector2(0, -60), new Vector2(75, 60));
 
-        // ========== ÜST PANEL (Player 3 - Kırmızı) ==========
-        CreateCompactPanel(2, 
+        // ========== ÜST PANEL (Player 3 - Kırmızı) - y=1800-1870 ==========
+        CreateCompactPanel(2,
             new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-            new Vector2(0, -75), new Vector2(0, 0));
+            new Vector2(0, safeTop - 70), new Vector2(0, safeTop));
 
         // ========== SAĞ PANEL (Player 4 - Sarı) ==========
         CreateCompactSidePanel(3,
-            new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f),
-            new Vector2(-55, 80), new Vector2(0, -80));
+            new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
+            new Vector2(-75, -60), new Vector2(0, 60));
 
-        // ========== ZAMANLAYICI (Timer Bar - Alt Ortada) ==========
+        // ========== ZAMANLAYICI (Timer Bar) - y=238-268 ==========
         CreateTimerBar();
+
+        // ========== YETENEK PANELİ - y=125-237 ==========
+        CreateAbilitiesPanel();
 
         // ========== KAZANMA EKRANI ==========
         CreateWinScreen();
 
+        // Canvas oyun başlamadan önce gizli kalmalı — menüde görünmesin!
         canvasObj.SetActive(false);
     }
 
@@ -130,7 +153,8 @@ public class UIManager : MonoBehaviour
             acRt.offsetMin = new Vector2(0, -3); acRt.offsetMax = Vector2.zero;
         } else { // Üst panel -> accent çizgisi altta
             acRt.anchorMin = Vector2.zero; acRt.anchorMax = new Vector2(1, 0);
-            acRt.offsetMin = Vector2.zero; acRt.offsetMax = new Vector2(0, 3);
+            acRt.offsetMin = Vector2.zero; acRt.offsetMax = Vector2.zero;
+            acRt.offsetMax = new Vector2(0, 3);
         }
 
         // İsim
@@ -216,7 +240,8 @@ public class UIManager : MonoBehaviour
 
     private void CreateTimerBar()
     {
-        // Timer container
+        // Timer container — P1 info panelinin (y=50-120) ve abilities (y=125-237) üstünde.
+        // y=238-268 aralığında → taş rezervinin ALTİNDA (taş rezervi y=267'den başlıyor). ✓
         GameObject timerObj = new GameObject("TimerBar");
         timerObj.transform.SetParent(canvasObj.transform, false);
         Image tbBg = timerObj.AddComponent<Image>();
@@ -226,30 +251,28 @@ public class UIManager : MonoBehaviour
         cg.blocksRaycasts = false;
 
         RectTransform tbRt = timerObj.GetComponent<RectTransform>();
-        tbRt.anchorMin = new Vector2(0.15f, 0f);
-        tbRt.anchorMax = new Vector2(0.85f, 0f);
-        tbRt.pivot = new Vector2(0.5f, 0f);
-        tbRt.offsetMin = new Vector2(0, 78);
-        tbRt.offsetMax = new Vector2(0, 115);
+        tbRt.anchorMin = new Vector2(0.05f, 0f);
+        tbRt.anchorMax = new Vector2(0.95f, 0f);
+        tbRt.pivot     = new Vector2(0.5f,  0f);
+        tbRt.offsetMin = new Vector2(0, 238);
+        tbRt.offsetMax = new Vector2(0, 268);
 
         // Fill bar
         GameObject fillObj = new GameObject("TimerFill");
         fillObj.transform.SetParent(timerObj.transform, false);
         timerBarFill = fillObj.AddComponent<Image>();
-        timerBarFill.color = new Color(0.1f, 0.85f, 1f);
-        timerBarFill.type = Image.Type.Filled;
+        timerBarFill.color      = new Color(0.1f, 0.85f, 1f);
+        timerBarFill.type       = Image.Type.Filled;
         timerBarFill.fillMethod = Image.FillMethod.Horizontal;
         RectTransform fRt = fillObj.GetComponent<RectTransform>();
         fRt.anchorMin = Vector2.zero; fRt.anchorMax = Vector2.one;
         fRt.offsetMin = new Vector2(2, 2); fRt.offsetMax = new Vector2(-2, -2);
 
-        // Rounded corner effect with outline
         Outline ol = timerObj.AddComponent<Outline>();
-        ol.effectColor = new Color(0.2f, 0.6f, 1f, 0.4f);
+        ol.effectColor    = new Color(0.2f, 0.6f, 1f, 0.4f);
         ol.effectDistance = new Vector2(1, -1);
 
-        // Turn text overlay
-        GameObject turnTxtObj = CreateSimpleText(timerObj.transform, "SIRA BEKLENİYOR", 18, FontStyle.Bold, Color.white);
+        GameObject turnTxtObj = CreateSimpleText(timerObj.transform, "SIRA BEKLENİYOR", 16, FontStyle.Bold, Color.white);
         RectTransform tRt = turnTxtObj.GetComponent<RectTransform>();
         tRt.anchorMin = Vector2.zero; tRt.anchorMax = Vector2.one;
         tRt.offsetMin = Vector2.zero; tRt.offsetMax = Vector2.zero;
@@ -275,6 +298,110 @@ public class UIManager : MonoBehaviour
         sh.effectDistance = new Vector2(1, -1);
 
         return obj;
+    }
+
+    private void CreateAbilitiesPanel()
+    {
+        abilitiesPanel = new GameObject("AbilitiesPanel");
+        abilitiesPanel.transform.SetParent(canvasObj.transform, false);
+
+        // LAYOUT: Alt-merkez çıpa, taş rezervinin tamamen altında (y=267+).
+        // y=125-237 aralığında → taş rezervinin (y=267) en az 30px altında. ✓
+        // P1 info paneli (y=50-120) üstünde, timer bar (y=238-268) altında.
+        RectTransform apRt = abilitiesPanel.AddComponent<RectTransform>();
+        apRt.anchorMin = new Vector2(0.05f, 0f);
+        apRt.anchorMax = new Vector2(0.95f, 0f);
+        apRt.pivot     = new Vector2(0.5f,  0f);
+        apRt.offsetMin = new Vector2(0, 125);
+        apRt.offsetMax = new Vector2(0, 235);
+
+        VerticalLayoutGroup vlg = abilitiesPanel.AddComponent<VerticalLayoutGroup>();
+        vlg.spacing             = 6;
+        vlg.padding             = new RectOffset(4, 4, 4, 4);
+        vlg.childAlignment      = TextAnchor.MiddleCenter;
+        vlg.childControlWidth   = true;
+        vlg.childControlHeight  = true;
+        vlg.childForceExpandWidth  = true;
+        vlg.childForceExpandHeight = true;
+
+        // --- ÜST SATIR: PAS GEÇ + +15 SANİYE ---
+        GameObject topRow = new GameObject("TopRow");
+        topRow.transform.SetParent(abilitiesPanel.transform, false);
+        HorizontalLayoutGroup hlg = topRow.AddComponent<HorizontalLayoutGroup>();
+        hlg.spacing             = 8;
+        hlg.childControlWidth   = true;
+        hlg.childControlHeight  = true;
+        hlg.childForceExpandWidth  = true;
+        hlg.childForceExpandHeight = true;
+
+        btnPass = CreateAbilityButton(topRow.transform, "PAS GEÇ (300)", new Color(0.1f, 0.5f, 1f), out txtPass);
+        btnPass.onClick.AddListener(() => GameManager.Instance.TryUseAbilityServerRpc(GetLocalPlayerID(), GameManager.AbilityType.PassTurn));
+
+        btnTime = CreateAbilityButton(topRow.transform, "+15 SANİYE (200)", new Color(0.1f, 0.8f, 0.2f), out txtTime);
+        btnTime.onClick.AddListener(() => GameManager.Instance.TryUseAbilityServerRpc(GetLocalPlayerID(), GameManager.AbilityType.ExtraTime));
+
+        // --- ALT SATIR: SABOTAJ ---
+        GameObject botRow = new GameObject("BotRow");
+        botRow.transform.SetParent(abilitiesPanel.transform, false);
+        HorizontalLayoutGroup hlg2 = botRow.AddComponent<HorizontalLayoutGroup>();
+        hlg2.childAlignment        = TextAnchor.MiddleCenter;
+        hlg2.childControlWidth     = false;
+        hlg2.childControlHeight    = true;
+        hlg2.childForceExpandWidth  = false;
+        hlg2.childForceExpandHeight = true;
+
+        btnSabotage = CreateAbilityButton(botRow.transform, "SABOTAJ (800)", new Color(1f, 0.2f, 0.2f), out txtSabotage);
+        btnSabotage.onClick.AddListener(() => GameManager.Instance.TryUseAbilityServerRpc(GetLocalPlayerID(), GameManager.AbilityType.Sabotage));
+        LayoutElement le = btnSabotage.gameObject.AddComponent<LayoutElement>();
+        le.preferredWidth = 400;
+    }
+
+    private Button CreateAbilityButton(Transform parent, string text, Color color, out Text txtOut)
+    {
+        GameObject btnObj = new GameObject("AbilityButton");
+        btnObj.transform.SetParent(parent, false);
+
+        Image img = btnObj.AddComponent<Image>();
+        img.color = color;
+        Outline ol = btnObj.AddComponent<Outline>();
+        ol.effectColor = new Color(0, 0, 0, 0.8f); // Siyah kalın kenarlık (Çok daha belirgin)
+        ol.effectDistance = new Vector2(2, -2);
+
+        Button btn = btnObj.AddComponent<Button>();
+
+        GameObject txtObj = CreateSimpleText(btnObj.transform, text, 18, FontStyle.Bold, Color.white);
+        txtObj.GetComponent<Text>().alignment = TextAnchor.MiddleCenter;
+        
+        // Yazıya da gölge ekleyelim ki patlasın
+        Shadow sh = txtObj.AddComponent<Shadow>();
+        sh.effectColor = new Color(0, 0, 0, 0.8f);
+        sh.effectDistance = new Vector2(1, -1);
+
+        RectTransform txtRt = txtObj.GetComponent<RectTransform>();
+        txtRt.anchorMin = Vector2.zero; txtRt.anchorMax = Vector2.one;
+        txtRt.offsetMin = Vector2.zero; txtRt.offsetMax = Vector2.zero;
+
+        txtOut = txtObj.GetComponent<Text>();
+        return btn;
+    }
+
+    private int GetLocalPlayerID()
+    {
+        if (GameManager.Instance == null || Unity.Netcode.NetworkManager.Singleton == null) return -1;
+        
+        if (Unity.Netcode.NetworkManager.Singleton.IsServer)
+        {
+            if (Unity.Netcode.NetworkManager.Singleton.ConnectedClientsList.Count <= 1)
+                return GameManager.Instance.currentPlayer.Value;
+            return 1;
+        }
+        else
+        {
+            int clientId = (int)Unity.Netcode.NetworkManager.Singleton.LocalClientId;
+            if (GameManager.Instance.totalPlayers.Value == 2)
+                return (clientId == 0) ? 1 : 3;
+            return clientId + 1;
+        }
     }
 
     private void CreateWinScreen()
@@ -327,18 +454,98 @@ public class UIManager : MonoBehaviour
 
     public void ShowGameUI()
     {
-        if (canvasObj != null) canvasObj.SetActive(true);
+        // Canvas her zaman aktif — panel görünürlüğünü kontrol et
+        if (canvasObj != null && !canvasObj.activeSelf)
+            canvasObj.SetActive(true);
 
         // GameManager'a geç bağlan (eğer daha önce bağlanamadıysa)
-        if (GameManager.Instance != null && GameManager.Instance.OnTurnChanged == null)
-        {
+        if (!_isSubscribed)
             SubscribeToEvents();
+
+        // Oyuncu sayısına göre panelleri hemen aç
+        int total = (GameManager.Instance != null) ? GameManager.Instance.totalPlayers.Value : 2;
+        if (total <= 0) total = 2;
+        
+        for (int i = 0; i < 4; i++)
+        {
+            if (playerPanelObjs[i] == null) continue;
+            bool show = (total == 2) ? (i == 0 || i == 2) : (i < total);
+            playerPanelObjs[i].SetActive(show);
         }
+
+        // Mevcut tura göre UI'yi hemen güncelle
+        if (GameManager.Instance != null && GameManager.Instance.currentPlayer.Value > 0)
+        {
+            OnTurnChanged(GameManager.Instance.currentPlayer.Value);
+        }
+    }
+
+    private void UpdateAbilitiesPanel()
+    {
+        if (abilitiesPanel == null || GameManager.Instance == null) return;
+
+        int localPlayerID = GetLocalPlayerID();
+        
+        // Sadece kendi siramizdaysak panel gozuksun (veya her zaman gozukup butonlar aktiflesebilir)
+        bool isMyTurn = (GameManager.Instance.currentPlayer.Value == localPlayerID) && 
+                        (GameManager.Instance.currentState.Value == GameManager.GameState.WaitingForPlacement);
+
+        if (!isMyTurn)
+        {
+            btnPass.interactable = false;
+            btnTime.interactable = false;
+            btnSabotage.interactable = false;
+            return;
+        }
+
+        int score = 0;
+        if (localPlayerID >= 1 && localPlayerID <= 4 && GameManager.Instance.playerScores.Count >= localPlayerID)
+        {
+            score = GameManager.Instance.playerScores[localPlayerID - 1];
+        }
+
+        btnPass.interactable = (score >= 300);
+        btnTime.interactable = (score >= 200);
+        btnSabotage.interactable = (score >= 800);
     }
 
     private void Update()
     {
+        // ═══════════════════════════════════════════════════════════════
+        // KRİTİK: Bu blok EARLY RETURN'DEN ÖNCE olmalı!
+        // Canvas gizliyken (SetActive=false) aşağıdaki return satırı
+        // çalışır ve auto-show mantığına asla ulaşılamaz.
+        // Bu yüzden canvas APK'da sonsuza kadar gizli kalıyordu.
+        // ═══════════════════════════════════════════════════════════════
+
+        // 1) GameManager'a abone ol (geç oluşabilir)
+        if (!_isSubscribed && GameManager.Instance != null)
+        {
+            SubscribeToEvents();
+        }
+
+        // 2) Oyun durumuna göre canvas'ı otomatik göster/gizle
+        if (GameManager.Instance != null && canvasObj != null)
+        {
+            bool gameActive = GameManager.Instance.currentState.Value != GameManager.GameState.MainMenu;
+            if (gameActive && !canvasObj.activeSelf)
+            {
+                ShowGameUI();
+            }
+            else if (!gameActive && canvasObj.activeSelf)
+            {
+                // GameOver ekranı açıksa gizleme
+                if (winPanel == null || !winPanel.activeSelf)
+                    canvasObj.SetActive(false);
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // Canvas aktif değilse görsel güncellemeleri atla
+        // ═══════════════════════════════════════════════════════════════
         if (canvasObj == null || !canvasObj.activeSelf) return;
+
+        UpdateAbilitiesPanel();
 
         // Aktif oyuncunun panelini nabız efektiyle vurgula
         pulseTime += Time.deltaTime * 4f;
@@ -358,7 +565,7 @@ public class UIManager : MonoBehaviour
 
                 if (GameManager.Instance != null && playerMagnetsText[i] != null)
                 {
-                    float t = GameManager.Instance.currentTurnTime.Value;
+                    float t = GameManager.Instance.localTimer;
                     string timeStr = t.ToString("F1") + "s";
                     playerMagnetsText[i].text = (i < 2) ? $"⏱ {timeStr}" : $"⏱{timeStr}";
                     
@@ -380,12 +587,6 @@ public class UIManager : MonoBehaviour
                 }
             }
         }
-
-        // SubscribeToEvents tekrar dene (GameManager geç oluşabilir)
-        if (GameManager.Instance != null && GameManager.Instance.OnTurnChanged == null)
-        {
-            SubscribeToEvents();
-        }
     }
 
     private void OnTurnChanged(int player)
@@ -403,8 +604,10 @@ public class UIManager : MonoBehaviour
     private void OnMagnetsUpdated(int p1, int p2, int p3, int p4)
     {
         // Zamanlayıcı Update() içinde yapılıyor, taş yazısını kaldırdık
-        int total = 0;
-        if (GameManager.Instance != null) total = GameManager.Instance.totalPlayers.Value;
+        int total = 2; // Ağ senkronizasyonu gecikirse diye varsayılan 2
+        if (GameManager.Instance != null && GameManager.Instance.totalPlayers.Value > 0) 
+            total = GameManager.Instance.totalPlayers.Value;
+
         for (int i = 0; i < 4; i++)
         {
             if (playerPanelObjs[i] != null)
@@ -437,7 +640,32 @@ public class UIManager : MonoBehaviour
         if (timerBarFill != null) timerBarFill.fillAmount = normalizedTime;
     }
 
-    private void OnStatusMessage(string msg) { }
+    private Coroutine statusCoroutine;
+
+    private void OnStatusMessage(string msg) 
+    { 
+        if (turnText != null)
+        {
+            turnText.text = msg;
+            turnText.color = Color.white;
+            Outline ol = turnText.GetComponent<Outline>();
+            if (ol != null) ol.effectColor = new Color(1f, 0.5f, 0f, 0.8f);
+
+            if (statusCoroutine != null) StopCoroutine(statusCoroutine);
+            statusCoroutine = StartCoroutine(ResetStatusMessage());
+        }
+    }
+
+    private System.Collections.IEnumerator ResetStatusMessage()
+    {
+        yield return new WaitForSeconds(3f);
+        if (GameManager.Instance != null)
+        {
+            OnTurnChanged(GameManager.Instance.currentPlayer.Value);
+            Outline ol = turnText.GetComponent<Outline>();
+            if (ol != null) ol.effectColor = new Color(0, 0, 0, 0.5f);
+        }
+    }
 
     private void OnGameOver(int winner)
     {

@@ -78,22 +78,59 @@ public class PlacementController : MonoBehaviour
 
     private void HandleUnifiedInput(int localPlayerID)
     {
-        if (UnityEngine.InputSystem.Pointer.current == null) return;
+        bool handledTouch = false;
+        
+        // Önce dokunmatik ekranı (Android/iOS) kontrol et
+        if (UnityEngine.InputSystem.Touchscreen.current != null)
+        {
+            var touches = UnityEngine.InputSystem.Touchscreen.current.touches;
+            if (touches.Count > 0)
+            {
+                handledTouch = true;
+                var touch = touches[0];
+                Vector2 screenPos = touch.position.ReadValue();
+                var phase = touch.phase.ReadValue();
 
-        var pointer = UnityEngine.InputSystem.Pointer.current;
-        Vector2 screenPos = pointer.position.ReadValue();
+                if (phase == UnityEngine.InputSystem.TouchPhase.Began)
+                {
+                    TryStartDrag(screenPos, localPlayerID);
+                }
+                else if (phase == UnityEngine.InputSystem.TouchPhase.Moved || phase == UnityEngine.InputSystem.TouchPhase.Stationary)
+                {
+                    if (isDragging) MoveDraggedStone(screenPos);
+                }
+                else if (phase == UnityEngine.InputSystem.TouchPhase.Ended || phase == UnityEngine.InputSystem.TouchPhase.Canceled)
+                {
+                    if (isDragging) TryDropStone(screenPos, localPlayerID);
+                }
+            }
+        }
 
-        if (pointer.press.wasPressedThisFrame)
+        // Eğer dokunmatik girdi yoksa (ör. PC'de mouse), Pointer fallback'i kullan
+        if (!handledTouch && UnityEngine.InputSystem.Pointer.current != null)
         {
-            TryStartDrag(screenPos, localPlayerID);
+            var pointer = UnityEngine.InputSystem.Pointer.current;
+            Vector2 screenPos = pointer.position.ReadValue();
+
+            if (pointer.press.wasPressedThisFrame)
+            {
+                TryStartDrag(screenPos, localPlayerID);
+            }
+            else if (pointer.press.isPressed && isDragging)
+            {
+                MoveDraggedStone(screenPos);
+            }
+            else if (!pointer.press.isPressed && isDragging)
+            {
+                TryDropStone(screenPos, localPlayerID);
+            }
         }
-        else if (pointer.press.isPressed && isDragging)
+        else if (!handledTouch && isDragging)
         {
-            MoveDraggedStone(screenPos);
-        }
-        else if (!pointer.press.isPressed && isDragging)
-        {
-            TryDropStone(screenPos, localPlayerID);
+            // Pointer null olduysa ama hala sürükleniyorsa (Android'de parmak çekildiğinde Pointer.current null olabilir)
+            // Son bilinen pozisyonda taşı bırakmayı dene. Vector2.zero yolluyoruz ama TryDropStone zaten worldPos=infinity diyip taşı geri verecek veya son yere bırakacak.
+            TryDropStone(new Vector2(Screen.width / 2f, Screen.height / 2f), localPlayerID);
+            CancelDrag();
         }
     }
 
@@ -101,8 +138,7 @@ public class PlacementController : MonoBehaviour
     {
         if (isDragging) CancelDrag();
 
-        if (UnityEngine.EventSystems.EventSystem.current != null &&
-            UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
+        if (IsPointerOverUI())
             return;
 
         if (StoneReserveManager.Instance == null || !StoneReserveManager.Instance.HasStones(localPlayerID))
@@ -234,5 +270,25 @@ public class PlacementController : MonoBehaviour
     public void ResetPreview()
     {
         CancelDrag();
+    }
+
+    private bool IsPointerOverUI()
+    {
+        if (UnityEngine.EventSystems.EventSystem.current == null) return false;
+
+        if (UnityEngine.InputSystem.Touchscreen.current != null && UnityEngine.InputSystem.Touchscreen.current.touches.Count > 0)
+        {
+            foreach (var touch in UnityEngine.InputSystem.Touchscreen.current.touches)
+            {
+                if (touch.press.isPressed)
+                {
+                    if (UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject(touch.touchId.ReadValue()))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        return UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
     }
 }

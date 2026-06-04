@@ -91,6 +91,28 @@ public class MagnetPiece : NetworkBehaviour
         }
     }
 
+    private void FixedUpdate()
+    {
+        if (isPlaced == null || !isPlaced.Value || isPreview) return;
+        if (rb == null || rb.isKinematic) return;
+
+        foreach (var other in allMagnets)
+        {
+            if (other == this || other == null || other.isPlaced == null || !other.isPlaced.Value || other.isPreview) continue;
+
+            Vector3 direction = transform.position - other.transform.position;
+            float distance = direction.magnitude;
+
+            if (distance < attractionRadius && distance > 0.1f)
+            {
+                float forceMagnitude = ((attractionRadius - distance) / attractionRadius) * magneticForce;
+                forceMagnitude = Mathf.Min(forceMagnitude, maxMagneticForce);
+                
+                rb.AddForce(-direction.normalized * forceMagnitude, ForceMode.Force);
+            }
+        }
+    }
+
     /// <summary>
     /// Taşı yan kenardan (oyuncunun tarafından) kaydırarak yerleştir
     /// </summary>

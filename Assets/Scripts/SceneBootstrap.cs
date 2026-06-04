@@ -48,6 +48,18 @@ public class SceneBootstrap : MonoBehaviour
     {
         Debug.Log("=== Miknatıs Oyunu Baslatiliyor ===");
 
+        // --- Çapraz Platform ve Performans Ayarları ---
+        Application.targetFrameRate = 60; // Akıcı bir deneyim için FPS sabitleme
+        Screen.sleepTimeout = SleepTimeout.NeverSleep; // Telefonda ekranın uykuya geçip kapanmasını engelle
+        
+        // PC'de oyunu alta atınca (Alt+Tab vs.) ağ bağlantısının kopmasını engellemek için arka planda çalıştırmaya devam et
+        Application.runInBackground = true; 
+        
+#if UNITY_STANDALONE || UNITY_EDITOR
+        // PC (Windows/Mac) ortamında dikey (telefon) çözünürlüğünde pencere moduna zorla, böylece UI bozulmaz.
+        Screen.SetResolution(540, 960, FullScreenMode.Windowed);
+#endif
+
         // 1. EventSystem (UI tıklamaları için en başta olmalı)
         try {
             if (UnityEngine.EventSystems.EventSystem.current == null)
@@ -124,6 +136,10 @@ public class SceneBootstrap : MonoBehaviour
             CameraController camController = mainCam.gameObject.GetComponent<CameraController>();
             if (camController == null) camController = mainCam.gameObject.AddComponent<CameraController>();
             camController.SetupExistingCamera(mainCam);
+            
+            // FİX: SetupExistingCamera sonrası clearFlags tekrar zorlansın (pipeline reset'i önle)
+            mainCam.clearFlags = CameraClearFlags.SolidColor;
+            mainCam.backgroundColor = new Color(0.05f, 0.05f, 0.08f);
         } catch (System.Exception e) { Debug.LogError("Camera Init Error: " + e); }
 
         // 5. Işıklandırma

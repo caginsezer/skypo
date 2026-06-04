@@ -97,12 +97,9 @@ public class MainMenuManager : MonoBehaviour
         
         // Yeni üretilen görseli arka plan olarak yükle
         try {
-            string texPath = System.IO.Path.Combine(Application.dataPath, "Textures", "MainMenuBackground.png");
-            if (System.IO.File.Exists(texPath))
+            Texture2D bgTex = Resources.Load<Texture2D>("Textures/MainMenuBackground");
+            if (bgTex != null)
             {
-                byte[] fd = System.IO.File.ReadAllBytes(texPath);
-                Texture2D bgTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                bgTex.LoadImage(fd);
                 bgImg.sprite = Sprite.Create(bgTex, new Rect(0, 0, bgTex.width, bgTex.height), new Vector2(0.5f, 0.5f));
                 bgImg.color = Color.white; // Tam opaklık
             }
@@ -697,39 +694,211 @@ public class MainMenuManager : MonoBehaviour
         StartCoroutine(CreateLobbyAndHost(maxPlayers));
     }
 
+    private bool _isStartingOffline = false; // Çift tıklama koruması
+    private GameObject _offlineLoadingPanel; // Yükleniyor göstergesi
+
     private void OnCreateOfflineRoom(int maxPlayers)
     {
+        if (_isStartingOffline) return; // Çift tıklama koruması
         AudioManager.Instance?.Play(AudioManager.SoundType.ButtonClick);
         createOfflineRoomPopup.SetActive(false);
         _pendingMaxPlayers = maxPlayers;
         StartCoroutine(StartOfflineGame(maxPlayers));
     }
 
-    private IEnumerator StartOfflineGame(int maxPlayers)
+    private void ShowOfflineLoadingPanel(string message)
     {
-        // Network'ü Host olarak başlat (Relay/Lobby olmadan doğrudan yerel ağda/127.0.0.1)
-        NetworkManager.Singleton.StartHost();
-
-        // GameManagerPrefab'i kur
-        GameObject gmPrefab = Resources.Load<GameObject>("GameManagerPrefab");
-        if (gmPrefab != null)
+        if (_offlineLoadingPanel == null)
         {
-            GameObject gmObj = Instantiate(gmPrefab);
-            gmObj.GetComponent<NetworkObject>().Spawn();
-            
-            yield return new WaitForSeconds(0.5f); // OnNetworkSpawn için bekle
-            
-            if (GameManager.Instance != null)
-            {
-                GameManager.Instance.totalPlayers.Value = maxPlayers;
-                GameManager.Instance.StartGameFromMenu(maxPlayers);
-                Debug.Log($"[Offline] Çevrimdışı oyun başlatıldı! {maxPlayers} oyuncu.");
-            }
+            _offlineLoadingPanel = new GameObject("OfflineLoadingPanel");
+            _offlineLoadingPanel.transform.SetParent(menuCanvasObj.transform, false);
+            Image bg = _offlineLoadingPanel.AddComponent<Image>();
+            bg.color = new Color(0f, 0f, 0f, 0.85f);
+            RectTransform rt = _offlineLoadingPanel.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+
+            GameObject txtObj = new GameObject("LoadingText");
+            txtObj.transform.SetParent(_offlineLoadingPanel.transform, false);
+            Text txt = txtObj.AddComponent<Text>();
+            txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (txt.font == null) txt.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            txt.fontSize = 42;
+            txt.alignment = TextAnchor.MiddleCenter;
+            txt.color = Color.white;
+            txt.text = message;
+            RectTransform trt = txtObj.GetComponent<RectTransform>();
+            trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one;
+            trt.offsetMin = Vector2.zero; trt.offsetMax = Vector2.zero;
         }
         else
         {
-            Debug.LogError("[Offline] GameManagerPrefab bulunamadı!");
+            Text txt = _offlineLoadingPanel.GetComponentInChildren<Text>();
+            if (txt != null) txt.text = message;
         }
+        _offlineLoadingPanel.SetActive(true);
+    }
+
+    private void HideOfflineLoadingPanel()
+    {
+        if (_offlineLoadingPanel != null) _offlineLoadingPanel.SetActive(false);
+    }
+
+    private IEnumerator StartOfflineGame(int maxPlayers)
+    {
+        _isStartingOffline = true;
+        ShowOfflineLoadingPanel("⏳ Çevrimdışı oyun hazırlanıyor...");
+
+        // Eğer ağ zaten çalışıyorsa önce kapat
+        if (NetworkManager.Singleton.IsListening)
+        {
+            NetworkManager.Singleton.Shutdown();
+            yield return new WaitForSeconds(0.3f);
+        }
+
+        Unity.Netcode.Transports.UTP.UnityTransport transport = NetworkManager.Singleton.NetworkConfig.NetworkTransport as Unity.Netcode.Transports.UTP.UnityTransport;
+        
+        bool configFailed = false;
+        try
+        {
+            ConfigureNetworkManager();
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"ConfigureNetworkManager Hata: {e.Message}");
+            configFailed = true;
+        }
+
+        if (configFailed)
+        {
+            ShowOfflineLoadingPanel("❌ HATA: Ağ ayarları yapılamadı.\nAna menüye dönülüyor...");
+            yield return new WaitForSeconds(2f);
+            HideOfflineLoadingPanel();
+            _isStartingOffline = false;
+            yield break;
+        }
+
+        // Güvenilir port bul ve bağlan
+        bool hostStarted = false;
+        int maxRetries = 5;
+
+        while (maxRetries > 0 && !hostStarted)
+        {
+            if (transport != null)
+            {
+                // FindAvailablePort ile gerçekten boş olan bir port bul
+                ushort safePort = FindAvailablePort((ushort)UnityEngine.Random.Range(10000, 60000));
+                // Android uyumluluğu: client 127.0.0.1'e bağlanır, server 0.0.0.0'da dinler
+                transport.SetConnectionData("127.0.0.1", safePort, "0.0.0.0");
+                Debug.Log($"[Offline] Port deneniyor: {safePort}");
+            }
+
+            try
+            {
+                hostStarted = NetworkManager.Singleton.StartHost();
+                Debug.Log($"[Offline] StartHost sonucu: {hostStarted}");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[Offline] StartHost Exception: {e.Message}");
+                hostStarted = false;
+            }
+
+            if (!hostStarted)
+            {
+                Debug.LogWarning($"[Offline] Host başlatılamadı, kalan deneme: {maxRetries - 1}");
+                try { NetworkManager.Singleton.Shutdown(); } catch { }
+                yield return new WaitForSeconds(0.3f);
+                maxRetries--;
+            }
+        }
+
+        if (!hostStarted)
+        {
+            ShowOfflineLoadingPanel("❌ HATA: Çevrimdışı bağlantı kurulamadı!\nLütfen uygulamayı yeniden başlatın.");
+            yield return new WaitForSeconds(3f);
+            HideOfflineLoadingPanel();
+            _isStartingOffline = false;
+            yield break;
+        }
+
+        ShowOfflineLoadingPanel("🎮 Oyun yükleniyor...");
+        yield return null; // Bir frame bekle - UI güncellenmesi için
+
+        // GameManager'ı oluştur ve Spawn et
+        bool spawnFailed = false;
+        bool filesMissing = false;
+        try
+        {
+            GameObject gmPrefab = Resources.Load<GameObject>("GameManagerPrefab");
+            if (gmPrefab != null)
+            {
+                GameObject gmObj = Instantiate(gmPrefab);
+                gmObj.GetComponent<NetworkObject>().Spawn();
+                Debug.Log("[Offline] GameManager spawn edildi.");
+            }
+            else
+            {
+                filesMissing = true;
+            }
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"[Offline] GameManager Spawn Hatası: {e.Message}");
+            spawnFailed = true;
+        }
+
+        if (filesMissing)
+        {
+            Debug.LogError("[Offline] GameManagerPrefab Resources klasöründe bulunamadı!");
+            ShowOfflineLoadingPanel("❌ HATA: Oyun dosyaları eksik!");
+            yield return new WaitForSeconds(3f);
+            HideOfflineLoadingPanel();
+            NetworkManager.Singleton.Shutdown();
+            _isStartingOffline = false;
+            yield break;
+        }
+
+        if (spawnFailed)
+        {
+            ShowOfflineLoadingPanel("❌ HATA: Oyun motoru yüklenemedi!");
+            yield return new WaitForSeconds(3f);
+            HideOfflineLoadingPanel();
+            NetworkManager.Singleton.Shutdown();
+            _isStartingOffline = false;
+            yield break;
+        }
+        
+        // OnNetworkSpawn'ın tamamlanmasını bekle
+        float waitTime = 0f;
+        while (GameManager.Instance == null && waitTime < 3f)
+        {
+            yield return new WaitForSeconds(0.1f);
+            waitTime += 0.1f;
+        }
+
+        if (GameManager.Instance == null)
+        {
+            Debug.LogError("[Offline] GameManager.Instance 3 saniye sonra hâlâ null!");
+            ShowOfflineLoadingPanel("❌ HATA: Oyun başlatılamadı!");
+            yield return new WaitForSeconds(3f);
+            HideOfflineLoadingPanel();
+            NetworkManager.Singleton.Shutdown();
+            _isStartingOffline = false;
+            yield break;
+        }
+
+        // Oyunu başlat!
+        GameManager.Instance.totalPlayers.Value = maxPlayers;
+        GameManager.Instance.StartGameFromMenu(maxPlayers);
+
+        // Menüyü açıkça gizle ve ambians'ı durdur
+        AudioManager.Instance?.StopAmbiance();
+        HideOfflineLoadingPanel();
+        if (menuCanvasObj != null) menuCanvasObj.SetActive(false);
+
+        _isStartingOffline = false;
+        Debug.Log($"[Offline] Çevrimdışı oyun başarıyla başlatıldı! {maxPlayers} oyuncu.");
     }
 
     private void OnJoinRoom(string joinCode)
@@ -1255,6 +1424,8 @@ public class MainMenuManager : MonoBehaviour
         txt.fontStyle = style;
         txt.color = color;
         txt.alignment = TextAnchor.MiddleCenter;
+        txt.horizontalOverflow = HorizontalWrapMode.Overflow;
+        txt.verticalOverflow = VerticalWrapMode.Overflow;
         txt.raycastTarget = false; // Metinler tıklamayı engellemesin
         return txtObj;
     }

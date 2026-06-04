@@ -116,9 +116,23 @@ public class CameraController : MonoBehaviour
     {
         if (cam == null) return;
 
+        // FİX: clearFlags ve backgroundColor'ı her frame zorla.
+        // APK'da Unity render pipeline geçişlerinde kamera Skybox moduna reset'lenebiliyor → siyah ekran!
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0.05f, 0.05f, 0.08f);
+
+        float targetAspect = 1080f / 1920f;
+        float currentAspect = (float)Screen.width / (float)Screen.height;
+        float zoomMultiplier = 1f;
+        
+        if (currentAspect < targetAspect)
+        {
+            zoomMultiplier = targetAspect / currentAspect;
+        }
+
         // TAM TEPEDEN ORTHOGRAPHIC - Hocanın referansı gibi
         cam.orthographic = true;
-        cam.orthographicSize = currentZoom;
+        cam.orthographicSize = currentZoom * zoomMultiplier;
         cam.transform.position = new Vector3(0, 15f, 0);
         cam.transform.rotation = Quaternion.Euler(90, 0, 0);
     }

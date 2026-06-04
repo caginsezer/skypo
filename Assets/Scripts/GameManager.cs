@@ -14,6 +14,7 @@ public class GameManager : NetworkBehaviour
     public float maxTurnTime = 10f;
 
     public enum GameState { MainMenu, WaitingForPlacement, CheckingAttraction, GameOver }
+    public enum AbilityType { PassTurn, ExtraTime, Sabotage }
     
     public NetworkVariable<GameState> currentState = new NetworkVariable<GameState>(GameState.MainMenu);
     public NetworkVariable<int> currentPlayer = new NetworkVariable<int>(1);
@@ -75,6 +76,10 @@ public class GameManager : NetworkBehaviour
         currentPlayer.OnValueChanged += (prev, current) => {
             OnTurnChanged?.Invoke(current);
             OnStatusMessage?.Invoke($"Oyuncu {current}'in sirasi.");
+        };
+        currentTurnTime.OnValueChanged += (prev, current) => {
+            // Client'lar için: sunucu localTimer'ı doğrudan resetliyor (SyncTimerClientRpc ile)
+            // Bu callback sadece yedek olarak kalıyor
         };
     }
     
@@ -162,6 +167,29 @@ public class GameManager : NetworkBehaviour
         else if (playerCount == 3) magnetsPerPlayer = 7;
         else magnetsPerPlayer = 5;
 
+        // FİX: Sunucu değişkenlerini ClientRpc'den ÖNCE senkron olarak ayarla ki race condition olmasın.
+        foreach (var magnet in placedMagnets)
+        {
+            if (magnet != null && magnet.gameObject != null)
+                magnet.GetComponent<NetworkObject>()?.Despawn();
+        }
+        placedMagnets.Clear();
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (playerCount == 2)
+            {
+                playerRemainingMagnets[i] = (i == 0 || i == 2) ? magnetsPerPlayer : 0;
+            }
+            else
+            {
+                playerRemainingMagnets[i] = (i < playerCount) ? magnetsPerPlayer : 0;
+            }
+            playerScores[i] = 0;
+        }
+
+        currentPlayer.Value = 1;
+        currentTurnTime.Value = maxTurnTime;
         totalPlayers.Value = playerCount;
         currentState.Value = GameState.WaitingForPlacement;
 
@@ -191,56 +219,28 @@ public class GameManager : NetworkBehaviour
         // FİX: Oyun başladığında tüm ekranlarda ana menüyü gizle
         GameObject menuCanvas = GameObject.Find("MainMenuCanvas");
         if (menuCanvas != null) menuCanvas.SetActive(false);
-        
-        // Sadece server silsin
-        if (IsServer)
-        {
-            foreach (var magnet in placedMagnets)
-            {
-                if (magnet != null && magnet.gameObject != null)
-                    magnet.GetComponent<NetworkObject>()?.Despawn();
-            }
-            placedMagnets.Clear();
-
-            for (int i = 0; i < 4; i++)
-            {
-                if (playerCount == 2)
-                {
-                    playerRemainingMagnets[i] = (i == 0 || i == 2) ? magnetsPerPlayer : 0;
-                }
-                else
-                {
-                    playerRemainingMagnets[i] = (i < playerCount) ? magnetsPerPlayer : 0;
-                }
-                playerScores[i] = 0;
-            }
-
-            currentPlayer.Value = 1;
-            currentTurnTime.Value = maxTurnTime;
-            currentState.Value = GameState.WaitingForPlacement;
-        }
 
         TriggerMagnetsUpdated();
         TriggerScoresUpdated();
         OnStatusMessage?.Invoke("Oyun Başladı! Oyuncu 1'in sırası.");
     }
 
+    public float localTimer = 10f;
+
     private void Update()
     {
         if (currentState.Value == GameState.WaitingForPlacement)
         {
-            if (IsServer)
+            // Tüm oyuncular sayacı yerel olarak düşürür, ağ trafiği oluşmaz.
+            localTimer -= Time.deltaTime;
+            
+            if (IsServer && localTimer <= 0)
             {
-                currentTurnTime.Value -= Time.deltaTime;
-                if (currentTurnTime.Value <= 0)
-                {
-                    currentTurnTime.Value = 0;
-                    SwitchTurn();
-                }
+                localTimer = 0;
+                SwitchTurn();
             }
 
-            // Tüm clientlar kendi yerel Timer barlarını günceller (Sonsuz ClientRpc spamını önler)
-            float normalizedTime = Mathf.Clamp01(currentTurnTime.Value / maxTurnTime);
+            float normalizedTime = Mathf.Clamp01(localTimer / maxTurnTime);
             OnTimerUpdated?.Invoke(normalizedTime);
         }
     }
@@ -248,8 +248,7 @@ public class GameManager : NetworkBehaviour
     [ClientRpc]
     private void UpdateTimerClientRpc(float normalizedTime)
     {
-        // ARTIK KULLANILMIYOR: ClientRpc yerine NetworkVariable (currentTurnTime) kullanıyoruz
-        // OnTimerUpdated?.Invoke(normalizedTime);
+        // ARTIK KULLANILMIYOR
     }
 
     [ServerRpc(RequireOwnership = false)]
@@ -274,11 +273,14 @@ public class GameManager : NetworkBehaviour
         }
     }
 
+    private MagnetPiece lastPlacedMagnet;
+
     public void OnMagnetPlaced(MagnetPiece magnet, int slotIndex = -1)
     {
         if (!IsServer) return;
         if (currentState.Value != GameState.WaitingForPlacement) return;
 
+        lastPlacedMagnet = magnet;
         magnet.ownerPlayer.Value = currentPlayer.Value;
         magnet.isPlaced.Value = true;
         placedMagnets.Add(magnet);
@@ -286,7 +288,7 @@ public class GameManager : NetworkBehaviour
         int pIndex = currentPlayer.Value - 1;
         if (pIndex >= 0 && pIndex < playerRemainingMagnets.Count)
         {
-            playerRemainingMagnets[pIndex]--;
+            playerRemainingMagnets[pIndex] = playerRemainingMagnets[pIndex] - 1;
         }
 
         // TÜM CLIENT'LARA taş tüketme bildirimi gönder (görsel senkronizasyon)
@@ -341,7 +343,7 @@ public class GameManager : NetworkBehaviour
         if (clusteredMagnets.Count > 0)
         {
             int penaltyCount = clusteredMagnets.Count;
-            int penaltyScore = penaltyCount * 50;
+            int penaltyScore = penaltyCount * 20; // 50'den 20'ye düşürüldü
             
             playerScores[pIndex] = Mathf.Max(0, playerScores[pIndex] - penaltyScore);
 
@@ -358,11 +360,31 @@ public class GameManager : NetworkBehaviour
         }
         else
         {
-            int baseScore = 100;
-            int timeBonus = Mathf.FloorToInt((currentTurnTime.Value / maxTurnTime) * 50);
-            int earnedScore = baseScore + timeBonus;
+            int baseScore = 50;   // 25'ten 50'ye çıkarıldı
+            int timeBonus = Mathf.FloorToInt((currentTurnTime.Value / maxTurnTime) * 50); // 25'ten 50'ye çıkarıldı
+
+            // Proximity Bonus (Yakınlık Puanı)
+            int proximityBonus = 0;
+            if (lastPlacedMagnet != null && placedMagnets.Count > 1)
+            {
+                float minDistance = float.MaxValue;
+                foreach (var m in placedMagnets)
+                {
+                    if (m == lastPlacedMagnet || m == null) continue;
+                    float d = Vector3.Distance(lastPlacedMagnet.transform.position, m.transform.position);
+                    if (d < minDistance) minDistance = d;
+                }
+
+                // Puanlar çok daha yüksek!
+                if (minDistance < 1.0f) proximityBonus = 250;
+                else if (minDistance < 1.4f) proximityBonus = 125;
+                else if (minDistance < 1.8f) proximityBonus = 50;
+            }
+
+            int earnedScore = baseScore + timeBonus + proximityBonus;
 
             playerScores[pIndex] += earnedScore;
+            TriggerScoresUpdated();
         }
 
         if (CheckWinCondition())
@@ -411,6 +433,11 @@ public class GameManager : NetworkBehaviour
 
     private bool CheckWinCondition()
     {
+        // FİX: Oyun başlamadıysa veya hiç taş konmadıysa kontrol etme!
+        // Bu, başlangıçta playerRemainingMagnets=[0,0,0,0] iken tetiklenmeyi önler.
+        if (currentState.Value == GameState.MainMenu) return false;
+        if (placedMagnets.Count == 0) return false;
+        
         for (int i = 0; i < 4; i++)
         {
             bool isActivePlayer = (totalPlayers.Value == 2) ? (i == 0 || i == 2) : (i < totalPlayers.Value);
@@ -453,8 +480,20 @@ public class GameManager : NetworkBehaviour
         }
         currentState.Value = GameState.WaitingForPlacement;
         currentTurnTime.Value = maxTurnTime;
+        
+        // DOĞRUDAN localTimer'ı resetle - ağ callback'ine bağlı KALMA!
+        // Callback gecikmeli çalışır ve Update() localTimer<=0 görüp SwitchTurn'ü tekrar çağırır
+        localTimer = maxTurnTime;
 
+        // Client'ların localTimer'ını da hemen senkronize et
+        SyncTimerClientRpc(maxTurnTime);
         PlaySoundClientRpc(AudioManager.SoundType.TurnChange);
+    }
+
+    [ClientRpc]
+    private void SyncTimerClientRpc(float time)
+    {
+        localTimer = time;
     }
 
     public void UndoLastMove() { } // Devre Dışı
@@ -469,5 +508,61 @@ public class GameManager : NetworkBehaviour
             case 4: return new Color(1f, 0.8f, 0.1f, 1f);   // Sarı (Sağ)
             default: return Color.white;
         }
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    public void TryUseAbilityServerRpc(int playerID, AbilityType ability, ServerRpcParams rpcParams = default)
+    {
+        if (!IsServer || currentState.Value != GameState.WaitingForPlacement) return;
+        if (currentPlayer.Value != playerID) return;
+
+        int pIndex = playerID - 1;
+        int currentScore = playerScores[pIndex];
+
+        if (ability == AbilityType.PassTurn && currentScore >= 300)
+        {
+            playerScores[pIndex] -= 300;
+            TriggerScoresUpdated();
+            OnStatusMessageClientRpc($"Oyuncu {playerID} Pas Gecti!");
+            SwitchTurn();
+        }
+        else if (ability == AbilityType.ExtraTime && currentScore >= 200)
+        {
+            playerScores[pIndex] -= 200;
+            float newTime = localTimer + 15f;
+            currentTurnTime.Value = newTime;
+            localTimer = newTime; // Doğrudan resetle
+            SyncTimerClientRpc(newTime); // Client'ları senkronize et
+            TriggerScoresUpdated();
+            OnStatusMessageClientRpc($"Oyuncu {playerID} +15 Saniye Aldi!");
+        }
+        else if (ability == AbilityType.Sabotage && currentScore >= 800)
+        {
+            playerScores[pIndex] -= 800;
+            TriggerScoresUpdated();
+
+            // Kendi disinda rastgele bir aktif oyuncu bul
+            List<int> validTargets = new List<int>();
+            for (int i = 0; i < 4; i++)
+            {
+                bool isActivePlayer = (totalPlayers.Value == 2) ? (i == 0 || i == 2) : (i < totalPlayers.Value);
+                if (isActivePlayer && i != pIndex) validTargets.Add(i);
+            }
+
+            if (validTargets.Count > 0)
+            {
+                int targetIndex = validTargets[UnityEngine.Random.Range(0, validTargets.Count)];
+                playerRemainingMagnets[targetIndex]++;
+                TriggerMagnetsUpdated();
+                ReturnStoneClientRpc(targetIndex + 1);
+                OnStatusMessageClientRpc($"Oyuncu {playerID}, Oyuncu {targetIndex + 1}'i Sabote Etti!");
+            }
+        }
+    }
+
+    [ClientRpc]
+    private void OnStatusMessageClientRpc(string msg)
+    {
+        OnStatusMessage?.Invoke(msg);
     }
 }

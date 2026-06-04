@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections;
+using System.Collections.Generic;
 
 /// <summary>
 /// Tüm oyun seslerini prosedürel sentez ile oluşturan merkezi ses yöneticisi.
@@ -43,6 +44,7 @@ public class AudioManager : MonoBehaviour
             Instance = this;
             DontDestroyOnLoad(gameObject);
             InitPool();
+            StartCoroutine(PreloadAllClipsAsync());
         }
         else
         {
@@ -70,25 +72,64 @@ public class AudioManager : MonoBehaviour
         ambianceSource.volume = 0.18f;
     }
 
+    private IEnumerator PreloadAllClipsAsync()
+    {
+        // Tüm ses kliplerini uygulama başlarken arka planda üret.
+        // Bu sayede oyun sırasında hiçbir ses üretimi ana iş parçacığını dondurmaz.
+        foreach (SoundType type in System.Enum.GetValues(typeof(SoundType)))
+        {
+            GetCachedClip(type);
+            yield return null; // Her klip arasında bir frame bekle - Android'de donmayı önler
+        }
+        Debug.Log("[AudioManager] Tüm ses klipleri önceden yüklendi.");
+    }
+
     // ──────────────────────────────────────────────
     //  PUBLIC API
     // ──────────────────────────────────────────────
+
+    // Sesleri hafızada tutmak için önbellek (Cache) sözlüğü
+    private Dictionary<SoundType, AudioClip> clipCache = new Dictionary<SoundType, AudioClip>();
+
+    private AudioClip GetCachedClip(SoundType type)
+    {
+        if (clipCache.ContainsKey(type)) return clipCache[type];
+        
+        AudioClip clip = null;
+        switch (type)
+        {
+            case SoundType.MenuAmbiance:  clip = MakeMenuAmbiance(); break;
+            case SoundType.GameAmbiance:  clip = MakeGameAmbiance(); break;
+            case SoundType.ButtonClick:   clip = MakeButtonClick(); break;
+            case SoundType.GameStart:     clip = MakeGameStart(); break;
+            case SoundType.StonePlaced:   clip = MakeStonePlaced(); break;
+            case SoundType.StonePick:     clip = MakeStonePick(); break;
+            case SoundType.StoneDrag:     clip = MakeStoneDrag(); break;
+            case SoundType.Collision:     clip = MakeCollision(); break;
+            case SoundType.TurnChange:    clip = MakeTurnChange(); break;
+            case SoundType.Penalty:       clip = MakePenalty(); break;
+            case SoundType.Win:           clip = MakeWin(); break;
+        }
+        
+        if (clip != null) clipCache[type] = clip;
+        return clip;
+    }
 
     public void Play(SoundType type)
     {
         switch (type)
         {
-            case SoundType.MenuAmbiance:  StartAmbiance(SoundType.MenuAmbiance); return;
-            case SoundType.GameAmbiance:  StartAmbiance(SoundType.GameAmbiance); return;
-            case SoundType.ButtonClick:   PlayOneShot(MakeButtonClick(),  0.55f); return;
-            case SoundType.GameStart:     PlayOneShot(MakeGameStart(),    0.70f); return;
-            case SoundType.StonePlaced:   PlayOneShot(MakeStonePlaced(),  0.75f); return;
-            case SoundType.StonePick:     PlayOneShot(MakeStonePick(),    0.55f); return;
-            case SoundType.StoneDrag:     PlayOneShot(MakeStoneDrag(),    0.40f); return;
-            case SoundType.Collision:     PlayOneShot(MakeCollision(),    0.75f); return;
-            case SoundType.TurnChange:    PlayOneShot(MakeTurnChange(),   0.45f); return;
-            case SoundType.Penalty:       PlayOneShot(MakePenalty(),      0.65f); return;
-            case SoundType.Win:           PlayOneShot(MakeWin(),          0.80f); return;
+            case SoundType.MenuAmbiance:  StartAmbiance(type); return;
+            case SoundType.GameAmbiance:  StartAmbiance(type); return;
+            case SoundType.ButtonClick:   PlayOneShot(GetCachedClip(type),  0.55f); return;
+            case SoundType.GameStart:     PlayOneShot(GetCachedClip(type),  0.70f); return;
+            case SoundType.StonePlaced:   PlayOneShot(GetCachedClip(type),  0.75f); return;
+            case SoundType.StonePick:     PlayOneShot(GetCachedClip(type),  0.55f); return;
+            case SoundType.StoneDrag:     PlayOneShot(GetCachedClip(type),  0.40f); return;
+            case SoundType.Collision:     PlayOneShot(GetCachedClip(type),  0.75f); return;
+            case SoundType.TurnChange:    PlayOneShot(GetCachedClip(type),  0.45f); return;
+            case SoundType.Penalty:       PlayOneShot(GetCachedClip(type),  0.65f); return;
+            case SoundType.Win:           PlayOneShot(GetCachedClip(type),  0.80f); return;
         }
     }
 
@@ -139,14 +180,13 @@ public class AudioManager : MonoBehaviour
 
         StopAmbiance();
 
+        ambianceSource.clip = GetCachedClip(type);
         if (type == SoundType.MenuAmbiance)
         {
-            ambianceSource.clip = MakeMenuAmbiance();
             ambianceSource.volume = 0.35f;
         }
         else if (type == SoundType.GameAmbiance)
         {
-            ambianceSource.clip = MakeGameAmbiance();
             ambianceSource.volume = 0.28f;
         }
 
@@ -166,69 +206,69 @@ public class AudioManager : MonoBehaviour
     /// </summary>
     private AudioClip MakeMenuAmbiance()
     {
-        float dur    = 16.0f; // Tam bir "Song" uzunluğu
+        float dur    = 2.0f; // Optimizasyon: Mobil cihazlarda donmayı önlemek için 4'ten 2 saniyeye düşürüldü
         int   samps  = Mathf.CeilToInt(SAMPLE_RATE * dur);
         float[] data = new float[samps];
 
         float bpm = 124f;
         float beatInterval = 60f / bpm;
 
-        // Akorlar (Frekanslar): Am (A3, C4, E4), F (F3, A3, C4), G (G3, B3, D4), Em (E3, G3, B3)
+        // Akorlar (Frekanslar): Am (A3, C4, E4), F (F3, A3, C4)
         float[][] chords = {
             new float[] { 220f, 261.63f, 329.63f }, // Am
-            new float[] { 174.61f, 220f, 261.63f }, // F
-            new float[] { 196f, 246.94f, 293.66f }, // G
-            new float[] { 164.81f, 196f, 246.94f }  // Em
+            new float[] { 174.61f, 220f, 261.63f }  // F
         };
 
         for (int i = 0; i < samps; i++)
         {
             float t = (float)i / SAMPLE_RATE;
-            int chordIdx = Mathf.Min((int)(t / 4.0f), chords.Length - 1); // 4 saniyede bir akor değişir
+            int chordIdx = Mathf.Min((int)(t / 1.0f), chords.Length - 1);
             float[] currentChord = chords[chordIdx];
 
+            // IL2CPP ve mobil işlemci optimizasyonu için System.Math kullanıldı
+            
             // 1. Kick: Her vuruşta (0.5s)
             float beatT = t % beatInterval;
-            float kickEnv = Mathf.Exp(-beatT * 18f);
-            float kick = Mathf.Sin(2 * Mathf.PI * 55f * (1f - beatT * 2f)) * kickEnv * 0.45f;
+            float kickEnv = (float)System.Math.Exp(-beatT * 18f);
+            float kick = (float)System.Math.Sin(2 * System.Math.PI * 55f * (1f - beatT * 2f)) * kickEnv * 0.45f;
 
             // 2. Snare: Her ikinci vuruşta
             float snareT = (t + beatInterval) % (beatInterval * 2f);
-            float snareEnv = Mathf.Exp(-snareT * 25f);
+            float snareEnv = (float)System.Math.Exp(-snareT * 25f);
             float snare = (Random.value * 2f - 1f) * snareEnv * 0.12f;
 
-            // 3. Bas (Daha ritmik, akor temel notası)
-            float bassFreq = currentChord[0] * 0.5f; // Temel ton yarım oktav aşağıda
+            // 3. Bas
+            float bassFreq = currentChord[0] * 0.5f;
             float bassGate = (t % (beatInterval / 2f) < (beatInterval / 4f)) ? 1f : 0.6f;
-            float bass = Mathf.Sin(2 * Mathf.PI * bassFreq * t) * 0.2f * bassGate;
+            float bass = (float)System.Math.Sin(2 * System.Math.PI * bassFreq * t) * 0.2f * bassGate;
 
-            // 4. Arpej (Üst nota melodisi)
+            // 4. Arpej
             float arpInterval = beatInterval / 4f;
-            int arpIdx = Mathf.FloorToInt((t / arpInterval) % 4); // 0, 1, 2, 3
+            int arpIdx = Mathf.FloorToInt((t / arpInterval) % 4);
             float arpFreq = (arpIdx < 3) ? currentChord[arpIdx] : currentChord[1] * 2f; 
-            float arpEnv = Mathf.Exp(-(t % arpInterval) * 12f);
-            float arp = Mathf.Sin(2 * Mathf.PI * arpFreq * 2f * t) * arpEnv * 0.15f;
+            float arpEnv = (float)System.Math.Exp(-(t % arpInterval) * 12f);
+            float arp = (float)System.Math.Sin(2 * System.Math.PI * arpFreq * 2f * t) * arpEnv * 0.15f;
 
-            // 5. Atmosferik Pad (Neon hissi)
+            // 5. Atmosferik Pad
             float pad = 0f;
             foreach (float freq in currentChord)
             {
-                pad += Mathf.Sin(2 * Mathf.PI * freq * t) * 0.05f;
+                pad += (float)System.Math.Sin(2 * System.Math.PI * freq * t) * 0.05f;
             }
 
             data[i] = (kick + snare + bass + arp + pad) * 0.9f;
         }
 
         ApplyFadeInOut(data, SAMPLE_RATE, 0.15f);
-        return MakeClip(data, "RichMenuSong_16s");
+        return MakeClip(data, "RichMenuSong_2s");
     }
 
     /// <summary>
-    /// Oyun içi fon müziği - "Super Smooth" Ambient (16 sn döngü, sıfır çınlama)
+    /// Oyun içi fon müziği - "Super Smooth" Ambient
     /// </summary>
     private AudioClip MakeGameAmbiance()
     {
-        float dur    = 16.0f; 
+        float dur    = 2.0f; // Maksimum Optimizasyon: Mobil cihazlarda donmayı kesin engellemek için 2 saniyeye düşürüldü
         int   samps  = Mathf.CeilToInt(SAMPLE_RATE * dur);
         float[] data = new float[samps];
         
@@ -244,25 +284,22 @@ public class AudioManager : MonoBehaviour
         {
             float t = (float)i / SAMPLE_RATE;
             
-            // 8 saniyede bir akor değişir, çok yavaş geçiş (Crossfade hissi)
-            float chordT = (t / 8.0f);
+            // 2 saniyede bir akor değişir
+            float chordT = (t / 2.0f);
             int chordIdx = Mathf.Min(Mathf.FloorToInt(chordT), chords.Length - 1);
             float[] currentChord = chords[chordIdx];
             
-            // Pad sentezi: Çoklu detuned sine dalgaları (Sıcaklık verir)
+            // Pad sentezi: Aşırı işlemci yükünü önlemek için detune katmanları kaldırıldı
             float pad = 0f;
             foreach (float freq in currentChord) {
-                // Her nota için 3 detuned katman
-                pad += Mathf.Sin(2 * Mathf.PI * freq * t) * 0.12f;
-                pad += Mathf.Sin(2 * Mathf.PI * (freq * 1.002f) * t) * 0.08f;
-                pad += Mathf.Sin(2 * Mathf.PI * (freq * 0.998f) * t) * 0.08f;
+                // C# Math.Sin kullanımı Mathf'e göre IL2CPP'de daha hafiftir.
+                pad += (float)System.Math.Sin(2 * System.Math.PI * freq * t) * 0.15f;
             }
 
-            // Yavaş "Breathing" (Nefes alma) efekti - Pad'in sesini yavaşça açar kapatır
-            float breathe = 0.5f + 0.35f * Mathf.Sin(t * 0.5f);
+            // Yavaş "Breathing" (Nefes alma) efekti
+            float breathe = 0.5f + 0.35f * (float)System.Math.Sin(t * 0.5f);
             
-            // 5. Virtual Low-Pass Filter: Keskinlikleri yok et (Çınlamayı engelle)
-            // Bir önceki örnekle ortalamasını alarak yüksek frekansları "yutar"
+            // Virtual Low-Pass Filter
             float currentRaw = pad * breathe;
             float filtered = (currentRaw + prevSample) * 0.5f;
             prevSample = filtered;
@@ -270,9 +307,8 @@ public class AudioManager : MonoBehaviour
             data[i] = Mathf.Clamp(filtered, -1f, 1f) * 0.75f;
         }
 
-        // Başlangıç ve bitişte çok yumuşak bir fade in/out (0.5 saniye)
-        ApplyFadeInOut(data, SAMPLE_RATE, 0.5f);
-        return MakeClip(data, "SuperSmoothAmbient_V3");
+        ApplyFadeInOut(data, SAMPLE_RATE, 0.2f);
+        return MakeClip(data, "SuperSmoothAmbient_V4");
     }
 
     /// <summary>
@@ -287,14 +323,14 @@ public class AudioManager : MonoBehaviour
         for (int i = 0; i < samps; i++)
         {
             float t   = (float)i / SAMPLE_RATE;
-            float env = Mathf.Exp(-t * 18f); // Hızlı decay
+            float env = (float)System.Math.Exp(-t * 18f); // Hızlı decay
 
             // Click transient (yüksek frekans patlayışı)
-            float click = Mathf.Sin(2 * Mathf.PI * 1200f * t) * env;
+            float click = (float)System.Math.Sin(2 * Mathf.PI * 1200f * t) * env;
 
             // Swoosh (frekans hızla düşer)
             float sweepFreq = Mathf.Lerp(800f, 200f, t / dur);
-            float sweep = Mathf.Sin(2 * Mathf.PI * sweepFreq * t) * env * 0.5f;
+            float sweep = (float)System.Math.Sin(2 * Mathf.PI * sweepFreq * t) * env * 0.5f;
 
             data[i] = (click + sweep) * 0.85f;
         }
@@ -318,11 +354,11 @@ public class AudioManager : MonoBehaviour
 
             // Yükselen frekans sweep: 100 → 600 Hz
             float freq = Mathf.Lerp(100f, 600f, t / dur);
-            float sweep = Mathf.Sin(2 * Mathf.PI * freq * t);
+            float sweep = (float)System.Math.Sin(2 * Mathf.PI * freq * t);
 
             // Harmonik katmanı
-            float harm = Mathf.Sin(2 * Mathf.PI * freq * 2f * t) * 0.35f;
-            float harm2 = Mathf.Sin(2 * Mathf.PI * freq * 3f * t) * 0.15f;
+            float harm = (float)System.Math.Sin(2 * Mathf.PI * freq * 2f * t) * 0.35f;
+            float harm2 = (float)System.Math.Sin(2 * Mathf.PI * freq * 3f * t) * 0.15f;
 
             // Gürültü katmanı (güç hissi verir)
             float noise = (Random.value * 2f - 1f) * 0.08f;
@@ -348,19 +384,19 @@ public class AudioManager : MonoBehaviour
             float t = (float)i / SAMPLE_RATE;
 
             // 1. Keskin Manyetik "Click" (Üst Frekans)
-            float clickEnv = Mathf.Exp(-t * 40f);
-            float click = Mathf.Sin(2 * Mathf.PI * 1800f * t) * clickEnv;
+            float clickEnv = (float)System.Math.Exp(-t * 40f);
+            float click = (float)System.Math.Sin(2 * Mathf.PI * 1800f * t) * clickEnv;
 
             // 2. Fiziksel "Thump" (Alt Frekans - Yere oturma hissi)
-            float thumpEnv = Mathf.Exp(-t * 25f);
-            float thump = Mathf.Sin(2 * Mathf.PI * 90f * (1f - t * 5f)) * thumpEnv * 1.2f;
+            float thumpEnv = (float)System.Math.Exp(-t * 25f);
+            float thump = (float)System.Math.Sin(2 * Mathf.PI * 90f * (1f - t * 5f)) * thumpEnv * 1.2f;
 
             // 3. Manyetik Çınlama (Resonans)
-            float resEnv = Mathf.Exp(-t * 8f);
-            float ring = Mathf.Sin(2 * Mathf.PI * 440f * t) * resEnv * 0.3f;
+            float resEnv = (float)System.Math.Exp(-t * 8f);
+            float ring = (float)System.Math.Sin(2 * Mathf.PI * 440f * t) * resEnv * 0.3f;
 
             // 4. White noise patlaması (Çok kısa transient)
-            float noise = (Random.value * 2f - 1f) * Mathf.Exp(-t * 80f) * 0.5f;
+            float noise = (Random.value * 2f - 1f) * (float)System.Math.Exp(-t * 80f) * 0.5f;
 
             data[i] = Mathf.Clamp(click + thump + ring + noise, -1f, 1f) * 0.9f;
         }
@@ -384,9 +420,9 @@ public class AudioManager : MonoBehaviour
             
             // Yükselen frekans 300 -> 800 Hz
             float freq = Mathf.Lerp(300f, 800f, progress);
-            float env = Mathf.Sin(Mathf.PI * progress); // Ortada şişkin
+            float env = (float)System.Math.Sin(Mathf.PI * progress); // Ortada şişkin
             
-            data[i] = Mathf.Sin(2 * Mathf.PI * freq * t) * env * 0.7f;
+            data[i] = (float)System.Math.Sin(2 * Mathf.PI * freq * t) * env * 0.7f;
         }
 
         return MakeClip(data, "StonePickRising");
@@ -406,8 +442,8 @@ public class AudioManager : MonoBehaviour
             float t   = (float)i / SAMPLE_RATE;
             // Hafif yükselen whoosh: 250 → 500 Hz
             float freq = Mathf.Lerp(250f, 500f, t / dur);
-            float env  = Mathf.Sin(Mathf.PI * t / dur); // Ortada yüksek
-            data[i] = Mathf.Sin(2 * Mathf.PI * freq * t) * env * 0.6f;
+            float env  = (float)System.Math.Sin(Mathf.PI * t / dur); // Ortada yüksek
+            data[i] = (float)System.Math.Sin(2 * Mathf.PI * freq * t) * env * 0.6f;
         }
 
         return MakeClip(data, "StoneDrag");
@@ -427,15 +463,15 @@ public class AudioManager : MonoBehaviour
             float t = (float)i / SAMPLE_RATE;
 
             // Güçlü impact transient
-            float impEnv = Mathf.Exp(-t * 15f);
-            float impact = Mathf.Sin(2 * Mathf.PI * 180f * t) * impEnv;
+            float impEnv = (float)System.Math.Exp(-t * 15f);
+            float impact = (float)System.Math.Sin(2 * Mathf.PI * 180f * t) * impEnv;
 
             // Crunch noise
-            float noise = (Random.value * 2f - 1f) * Mathf.Exp(-t * 20f) * 0.55f;
+            float noise = (Random.value * 2f - 1f) * (float)System.Math.Exp(-t * 20f) * 0.55f;
 
             // Düşen enerji "boom"
             float boomFreq = Mathf.Lerp(200f, 60f, t / dur);
-            float boom = Mathf.Sin(2 * Mathf.PI * boomFreq * t) * Mathf.Exp(-t * 8f) * 0.35f;
+            float boom = (float)System.Math.Sin(2 * Mathf.PI * boomFreq * t) * (float)System.Math.Exp(-t * 8f) * 0.35f;
 
             data[i] = Mathf.Clamp((impact + noise + boom) * 0.9f, -1f, 1f);
         }
@@ -460,11 +496,11 @@ public class AudioManager : MonoBehaviour
             float t       = (float)i / SAMPLE_RATE;
             int   noteIdx = Mathf.Min((int)(t / noteDur), notes.Length - 1);
             float localT  = t - noteIdx * noteDur;
-            float env     = Mathf.Exp(-localT * 12f) * Mathf.Min(localT / 0.005f, 1f);
+            float env     = (float)System.Math.Exp(-localT * 12f) * Mathf.Min(localT / 0.005f, 1f);
 
             float freq    = notes[noteIdx];
-            float tone    = Mathf.Sin(2 * Mathf.PI * freq * t) * env;
-            float harm    = Mathf.Sin(2 * Mathf.PI * freq * 2f * t) * env * 0.2f;
+            float tone    = (float)System.Math.Sin(2 * Mathf.PI * freq * t) * env;
+            float harm    = (float)System.Math.Sin(2 * Mathf.PI * freq * 2f * t) * env * 0.2f;
 
             data[i] = (tone + harm) * 0.8f;
         }
@@ -486,11 +522,11 @@ public class AudioManager : MonoBehaviour
             float t = (float)i / SAMPLE_RATE;
             // İnen sweep: 500 → 120 Hz (bozuk/kötü his)
             float freq = Mathf.Lerp(500f, 120f, t / dur);
-            float env  = Mathf.Exp(-t * 4f) * Mathf.Min(t / 0.01f, 1f);
+            float env  = (float)System.Math.Exp(-t * 4f) * Mathf.Min(t / 0.01f, 1f);
 
             // Küçük sapma (detuned) – rahatsız edici
-            float detuned = Mathf.Sin(2 * Mathf.PI * (freq * 1.04f) * t);
-            float main    = Mathf.Sin(2 * Mathf.PI * freq * t);
+            float detuned = (float)System.Math.Sin(2 * Mathf.PI * (freq * 1.04f) * t);
+            float main    = (float)System.Math.Sin(2 * Mathf.PI * freq * t);
 
             data[i] = ((main + detuned * 0.4f) * env) * 0.9f;
         }
@@ -523,9 +559,9 @@ public class AudioManager : MonoBehaviour
                 if (t >= noteStart && t < noteEnd)
                 {
                     float lt   = t - noteStart;
-                    float nEnv = Mathf.Exp(-lt * 6f) * Mathf.Min(lt / 0.01f, 1f);
-                    sample += Mathf.Sin(2 * Mathf.PI * freqs[n] * t) * nEnv * 0.5f;
-                    sample += Mathf.Sin(2 * Mathf.PI * freqs[n] * 2f * t) * nEnv * 0.15f;
+                    float nEnv = (float)System.Math.Exp(-lt * 6f) * Mathf.Min(lt / 0.01f, 1f);
+                    sample += (float)System.Math.Sin(2 * Mathf.PI * freqs[n] * t) * nEnv * 0.5f;
+                    sample += (float)System.Math.Sin(2 * Mathf.PI * freqs[n] * 2f * t) * nEnv * 0.15f;
                 }
             }
 

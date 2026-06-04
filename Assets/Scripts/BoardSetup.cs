@@ -19,8 +19,13 @@ public class BoardSetup : MonoBehaviour
 
     private Material CreateURPMaterial(Color color, float smoothness = 0.5f, float metallic = 0f)
     {
-        Shader urpShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        Material mat = new Material(urpShader);
+        Material baseMat = Resources.Load<Material>("Materials/DummyLit");
+        Material mat;
+        if (baseMat != null) mat = new Material(baseMat);
+        else {
+            Shader urpShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            mat = new Material(urpShader);
+        }
         mat.SetColor("_BaseColor", color);
         mat.SetFloat("_Smoothness", smoothness);
         mat.SetFloat("_Metallic", metallic);
@@ -29,6 +34,8 @@ public class BoardSetup : MonoBehaviour
 
     private Material CreateUnlitMaterial()
     {
+        Material baseMat = Resources.Load<Material>("Materials/DummyUnlit");
+        if (baseMat != null) return new Material(baseMat);
         Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
         return new Material(unlitShader);
     }
@@ -44,7 +51,7 @@ public class BoardSetup : MonoBehaviour
 
         // 3 kişilikte oyun alanını sağa kaydır, 4 kişilikte ortala
         if (playerCount == 3)
-            boardOffset = new Vector3(2.0f, 0, 0);
+            boardOffset = new Vector3(1.5f, 0, 0);
         else
             boardOffset = Vector3.zero;
 
@@ -55,6 +62,7 @@ public class BoardSetup : MonoBehaviour
         CreateRopeBoundary(playerCount);
         CreateFloor();
         CreatePhysicalBoundary();
+        CreateParticles();
     }
 
     private void CreateTrackRing()
@@ -219,17 +227,22 @@ public class BoardSetup : MonoBehaviour
         floor.transform.localScale = new Vector3(4, 1, 4);
 
         MeshRenderer renderer = floor.GetComponent<MeshRenderer>();
-        Shader s = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-        Material mat = new Material(s);
+        
+        Material baseMat = Resources.Load<Material>("Materials/DummyLit");
+        Material mat;
+        if (baseMat != null) mat = new Material(baseMat);
+        else {
+            Shader s = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            mat = new Material(s);
+        }
         
         try {
-            string texPath = System.IO.Path.Combine(Application.dataPath, "Textures", "wood_bg.png");
-            if (System.IO.File.Exists(texPath))
+            Texture2D woodTex = Resources.Load<Texture2D>("Textures/wood_bg");
+            if (woodTex != null)
             {
-                byte[] fd = System.IO.File.ReadAllBytes(texPath);
-                Texture2D woodTex = new Texture2D(2, 2, TextureFormat.RGB24, false);
-                woodTex.LoadImage(fd);
                 mat.mainTexture = woodTex;
+                mat.SetTexture("_BaseMap", woodTex); // URP Lit
+                mat.SetColor("_BaseColor", Color.white); // Siyahlaşmayı önle
                 mat.mainTextureScale = new Vector2(4f, 4f);
                 mat.SetFloat("_Smoothness", 0.4f);
             }

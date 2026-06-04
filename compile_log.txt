@@ -1,0 +1,27 @@
+Unity Editor version:    6000.4.0f1 (8cf496087c8f)
+Branch:                  6000.4/staging
+Build type:              Release
+Batch mode:              YES
+macOS version:           Version 15.5 (Build 24F74)
+Darwin version:          24.5.0
+Architecture:            arm64
+Running under Rosetta:   NO
+Available memory:        8192 MB
+Date:                    2026-06-04T10:48:33Z
+[Licensing::Module] Trying to connect to existing licensing client channel...
+[Licensing::IpcConnector] Successfully connected to: "LicenseClient-apple" at "2026-06-04T10:48:33.839831Z"
+Launching external process: /Applications/Unity/Hub/Editor/6000.4.0f1/Unity.app/Contents/Helpers/PackageManager/Server/UnityPackageManager
+
+COMMAND LINE ARGUMENTS:
+/Applications/Unity/Hub/Editor/6000.4.0f1/Unity.app/Contents/MacOS/Unity
+-quit
+-batchmode
+-projectPath
+/Users/apple/Downloads/mygame
+-executeMethod
+UnityEditor.SyncVS.SyncSolution
+-logFile
+/Users/apple/Downloads/mygame/compile_log.txt
+Successfully changed project path to: /Users/apple/Downloads/mygame
+/Users/apple/Downloads/mygame
+[Package Manager] Server process was shutdown
