@@ -62,7 +62,7 @@ public class BoardSetup : MonoBehaviour
         CreateRopeBoundary(playerCount);
         CreateFloor();
         CreatePhysicalBoundary();
-        CreateParticles();
+        // CreateParticles(); // Mavi uçuşan partiküller kaldırıldı
     }
 
     private void CreateTrackRing()
@@ -236,25 +236,9 @@ public class BoardSetup : MonoBehaviour
             mat = new Material(s);
         }
         
-        try {
-            Texture2D woodTex = Resources.Load<Texture2D>("Textures/wood_bg");
-            if (woodTex != null)
-            {
-                mat.mainTexture = woodTex;
-                mat.SetTexture("_BaseMap", woodTex); // URP Lit
-                mat.SetColor("_BaseColor", Color.white); // Siyahlaşmayı önle
-                mat.mainTextureScale = new Vector2(4f, 4f);
-                mat.SetFloat("_Smoothness", 0.4f);
-            }
-            else
-            {
-                mat.SetColor("_BaseColor", new Color(0.28f, 0.16f, 0.07f));
-                mat.SetFloat("_Smoothness", 0.6f);
-            }
-        } catch {
-            mat.SetColor("_BaseColor", new Color(0.28f, 0.16f, 0.07f));
-            mat.SetFloat("_Smoothness", 0.6f);
-        }
+        // Tahta efekti yerine siyah bir arka plan kullanıyoruz
+        mat.SetColor("_BaseColor", Color.black);
+        mat.SetFloat("_Smoothness", 0.0f);
         
         renderer.material = mat;
     }

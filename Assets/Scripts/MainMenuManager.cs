@@ -47,6 +47,8 @@ public class MainMenuManager : MonoBehaviour
     private Coroutine heartbeatCoroutine;
     private Lobby currentHostedLobby;           // Host'un kurduğu lobby
     private int _pendingMaxPlayers;
+    private string _pendingRoomName = "";        // Kullanıcının girdiği oda adı
+    private InputField roomNameInputField;       // Oda adı giriş alanı
     private bool servicesInitialized = false;
     private bool isHostingRoom = false;          // Çoklu oda kurma koruması
 
@@ -298,45 +300,98 @@ public class MainMenuManager : MonoBehaviour
         overlayRt.anchorMin = Vector2.zero; overlayRt.anchorMax = Vector2.one;
         overlayRt.offsetMin = Vector2.zero; overlayRt.offsetMax = Vector2.zero;
 
-        // İç panel
+        // İç panel (yüksekliği artırıldı: InputField için yer açıldı)
         GameObject innerPanel = new GameObject("InnerPanel");
         innerPanel.transform.SetParent(createRoomPopup.transform, false);
         ApplyGlassmorphism(innerPanel);
-        SetAnchorsAndOffset(innerPanel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(700, 650));
+        SetAnchorsAndOffset(innerPanel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(700, 820));
 
         GameObject popTitle = CreateTextObj("ODA KUR", 50, FontStyle.Bold, new Color(0.2f, 1f, 0.4f));
         popTitle.transform.SetParent(innerPanel.transform, false);
         SetAnchorsAndOffset(popTitle, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -60), new Vector2(500, 70));
 
+        // ─── Oda Adı Girişi ───
+        GameObject nameLabel = CreateTextObj("Oda Adı:", 32, FontStyle.Normal, new Color(0.8f, 0.8f, 0.85f));
+        nameLabel.transform.SetParent(innerPanel.transform, false);
+        SetAnchorsAndOffset(nameLabel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -140), new Vector2(500, 45));
+
+        // InputField arka planı
+        GameObject inputObj = new GameObject("RoomNameInput");
+        inputObj.transform.SetParent(innerPanel.transform, false);
+        Image inputBg = inputObj.AddComponent<Image>();
+        inputBg.color = new Color(0.08f, 0.08f, 0.12f, 0.95f);
+        SetAnchorsAndOffset(inputObj, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -205), new Vector2(550, 70));
+
+        // Outline efekti
+        Outline inputOutline = inputObj.AddComponent<Outline>();
+        inputOutline.effectColor = new Color(0.3f, 0.7f, 1f, 0.5f);
+        inputOutline.effectDistance = new Vector2(2, -2);
+
+        // InputField yazı alanı
+        GameObject inputTextObj = new GameObject("InputText");
+        inputTextObj.transform.SetParent(inputObj.transform, false);
+        Text inputText = inputTextObj.AddComponent<Text>();
+        inputText.font = GetMenuFont();
+        inputText.fontSize = 32;
+        inputText.color = Color.white;
+        inputText.alignment = TextAnchor.MiddleLeft;
+        inputText.horizontalOverflow = HorizontalWrapMode.Overflow;
+        RectTransform itRt = inputTextObj.GetComponent<RectTransform>();
+        itRt.anchorMin = Vector2.zero; itRt.anchorMax = Vector2.one;
+        itRt.offsetMin = new Vector2(15, 5); itRt.offsetMax = new Vector2(-15, -5);
+
+        // Placeholder yazısı
+        GameObject placeholderObj = new GameObject("Placeholder");
+        placeholderObj.transform.SetParent(inputObj.transform, false);
+        Text placeholderText = placeholderObj.AddComponent<Text>();
+        placeholderText.font = GetMenuFont();
+        placeholderText.fontSize = 30;
+        placeholderText.fontStyle = FontStyle.Italic;
+        placeholderText.color = new Color(0.4f, 0.4f, 0.5f);
+        placeholderText.alignment = TextAnchor.MiddleLeft;
+        placeholderText.text = "Oda adı girin...";
+        placeholderText.horizontalOverflow = HorizontalWrapMode.Overflow;
+        RectTransform phRt = placeholderObj.GetComponent<RectTransform>();
+        phRt.anchorMin = Vector2.zero; phRt.anchorMax = Vector2.one;
+        phRt.offsetMin = new Vector2(15, 5); phRt.offsetMax = new Vector2(-15, -5);
+
+        // InputField bileşeni
+        roomNameInputField = inputObj.AddComponent<InputField>();
+        roomNameInputField.textComponent = inputText;
+        roomNameInputField.placeholder = placeholderText;
+        roomNameInputField.characterLimit = 20;
+        roomNameInputField.contentType = InputField.ContentType.Standard;
+
+        // ─── Oyuncu Sayısı Seçimi ───
         GameObject subText = CreateTextObj("Oyuncu sayısını seçin:", 32, FontStyle.Normal, new Color(0.8f, 0.8f, 0.85f));
         subText.transform.SetParent(innerPanel.transform, false);
-        SetAnchorsAndOffset(subText, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -140), new Vector2(500, 50));
+        SetAnchorsAndOffset(subText, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -280), new Vector2(500, 50));
 
         // 2 Oyuncu
         GameObject btn2 = CreateButton("Create2", "2 Oyuncu", 38, new Color(0.2f, 0.6f, 1f, 0.85f), Color.white);
         btn2.transform.SetParent(innerPanel.transform, false);
-        SetAnchorsAndOffset(btn2, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -230), new Vector2(450, 80));
+        SetAnchorsAndOffset(btn2, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -360), new Vector2(450, 80));
         AddButtonHoverEffect(btn2);
         btn2.GetComponent<Button>().onClick.AddListener(() => OnCreateRoom(2));
 
         // 3 Oyuncu
         GameObject btn3 = CreateButton("Create3", "3 Oyuncu", 38, new Color(0.2f, 0.8f, 0.2f, 0.85f), Color.white);
         btn3.transform.SetParent(innerPanel.transform, false);
-        SetAnchorsAndOffset(btn3, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -330), new Vector2(450, 80));
+        SetAnchorsAndOffset(btn3, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -450), new Vector2(450, 80));
         AddButtonHoverEffect(btn3);
         btn3.GetComponent<Button>().onClick.AddListener(() => OnCreateRoom(3));
 
         // 4 Oyuncu
         GameObject btn4 = CreateButton("Create4", "4 Oyuncu", 38, new Color(1f, 0.6f, 0.1f, 0.85f), Color.white);
         btn4.transform.SetParent(innerPanel.transform, false);
-        SetAnchorsAndOffset(btn4, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -430), new Vector2(450, 80));
+        SetAnchorsAndOffset(btn4, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -540), new Vector2(450, 80));
         AddButtonHoverEffect(btn4);
         btn4.GetComponent<Button>().onClick.AddListener(() => OnCreateRoom(4));
 
         // İptal
         GameObject cancelBtn = CreateButton("CancelCreate", "İPTAL", 34, new Color(0.5f, 0.1f, 0.15f, 0.85f), Color.white);
         cancelBtn.transform.SetParent(innerPanel.transform, false);
-        SetAnchorsAndOffset(cancelBtn, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -550), new Vector2(300, 70));
+        SetAnchorsAndOffset(cancelBtn, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -660), new Vector2(300, 70));
         AddButtonHoverEffect(cancelBtn);
         cancelBtn.GetComponent<Button>().onClick.AddListener(() => createRoomPopup.SetActive(false));
 
@@ -688,6 +743,12 @@ public class MainMenuManager : MonoBehaviour
         }
 
         AudioManager.Instance?.Play(AudioManager.SoundType.ButtonClick);
+        
+        // Kullanıcının girdiği oda adını al (boşsa otomatik isim üret)
+        _pendingRoomName = (roomNameInputField != null && !string.IsNullOrWhiteSpace(roomNameInputField.text))
+            ? roomNameInputField.text.Trim()
+            : $"Oda_{Random.Range(100, 999)}";
+        
         createRoomPopup.SetActive(false);
         isHostingRoom = true;
         _pendingMaxPlayers = maxPlayers;
@@ -939,7 +1000,7 @@ public class MainMenuManager : MonoBehaviour
         string relayCode = codeTask.Result;
 
         // 2. Global Lobby oluştur
-        string lobbyName = $"MagneticRoom_{Random.Range(100, 999)}";
+        string lobbyName = _pendingRoomName;
         var lobbyOptions = new CreateLobbyOptions {
             IsPrivate = false,
             Data = new Dictionary<string, DataObject> {

@@ -26,7 +26,7 @@ public class AudioManager : MonoBehaviour
         Win
     }
 
-    private const int SAMPLE_RATE = 44100;
+    private static int SAMPLE_RATE = 44100;
 
     // Birden fazla ses aynı anda çalabilsin diye havuz
     private AudioSource[] sourcePools;
@@ -43,6 +43,11 @@ public class AudioManager : MonoBehaviour
         {
             Instance = this;
             DontDestroyOnLoad(gameObject);
+            // Android cihazın native sample rate'ini kullan (uyumsuzluk ses çıkmamasına neden olur)
+            SAMPLE_RATE = AudioSettings.outputSampleRate;
+            if (SAMPLE_RATE <= 0) SAMPLE_RATE = 44100; // Güvenli varsayılan
+            Debug.Log($"[AudioManager] Sample Rate: {SAMPLE_RATE}");
+            
             InitPool();
             StartCoroutine(PreloadAllClipsAsync());
         }
@@ -235,7 +240,7 @@ public class AudioManager : MonoBehaviour
             // 2. Snare: Her ikinci vuruşta
             float snareT = (t + beatInterval) % (beatInterval * 2f);
             float snareEnv = (float)System.Math.Exp(-snareT * 25f);
-            float snare = (Random.value * 2f - 1f) * snareEnv * 0.12f;
+            float snare = (PseudoNoise(i) * 2f - 1f) * snareEnv * 0.12f;
 
             // 3. Bas
             float bassFreq = currentChord[0] * 0.5f;
@@ -361,7 +366,7 @@ public class AudioManager : MonoBehaviour
             float harm2 = (float)System.Math.Sin(2 * Mathf.PI * freq * 3f * t) * 0.15f;
 
             // Gürültü katmanı (güç hissi verir)
-            float noise = (Random.value * 2f - 1f) * 0.08f;
+            float noise = (PseudoNoise(i) * 2f - 1f) * 0.08f;
 
             data[i] = (sweep + harm + harm2 + noise) * env * 0.9f;
         }
@@ -396,7 +401,7 @@ public class AudioManager : MonoBehaviour
             float ring = (float)System.Math.Sin(2 * Mathf.PI * 440f * t) * resEnv * 0.3f;
 
             // 4. White noise patlaması (Çok kısa transient)
-            float noise = (Random.value * 2f - 1f) * (float)System.Math.Exp(-t * 80f) * 0.5f;
+            float noise = (PseudoNoise(i) * 2f - 1f) * (float)System.Math.Exp(-t * 80f) * 0.5f;
 
             data[i] = Mathf.Clamp(click + thump + ring + noise, -1f, 1f) * 0.9f;
         }
@@ -467,7 +472,7 @@ public class AudioManager : MonoBehaviour
             float impact = (float)System.Math.Sin(2 * Mathf.PI * 180f * t) * impEnv;
 
             // Crunch noise
-            float noise = (Random.value * 2f - 1f) * (float)System.Math.Exp(-t * 20f) * 0.55f;
+            float noise = (PseudoNoise(i) * 2f - 1f) * (float)System.Math.Exp(-t * 20f) * 0.55f;
 
             // Düşen enerji "boom"
             float boomFreq = Mathf.Lerp(200f, 60f, t / dur);
@@ -577,11 +582,31 @@ public class AudioManager : MonoBehaviour
     //  YARDIMCI METOTLAR
     // ──────────────────────────────────────────────
 
-    private AudioClip MakeClip(float[] samples, string name)
+    private AudioClip MakeClip(float[] monoSamples, string name)
     {
-        AudioClip clip = AudioClip.Create(name, samples.Length, 1, SAMPLE_RATE, false);
-        clip.SetData(samples, 0);
+        // Android uyumluluğu: Stereo (2 kanal) AudioClip oluştur.
+        // Bazı Android cihazlarda mono AudioClip sessiz kalıyor.
+        int stereoLength = monoSamples.Length * 2;
+        float[] stereoData = new float[stereoLength];
+        for (int i = 0; i < monoSamples.Length; i++)
+        {
+            stereoData[i * 2]     = monoSamples[i]; // Sol kanal
+            stereoData[i * 2 + 1] = monoSamples[i]; // Sağ kanal
+        }
+
+        AudioClip clip = AudioClip.Create(name, monoSamples.Length, 2, SAMPLE_RATE, false);
+        clip.SetData(stereoData, 0);
         return clip;
+    }
+
+    /// <summary>
+    /// Deterministik sahte-rastgele gürültü üretici.
+    /// Random.value Android'de prosedürel ses üretiminde sorun çıkarır.
+    /// </summary>
+    private static float PseudoNoise(int seed)
+    {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return (float)seed / 0x7fffffff;
     }
 
     /// <summary>Başlangıç ve bitişe kısa fade uygular (döngü dikişini gizler)</summary>
